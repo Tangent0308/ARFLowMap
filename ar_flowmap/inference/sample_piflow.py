@@ -1,5 +1,6 @@
 """Distributed 8-GPU 5s video generation for:
   - pi-Flow 4-NFE student checkpoints (Stage 1 or Stage 2)
+  - MeanFlow 4-NFE deterministic student checkpoints (Stage 1 or Stage 2)
   - Causal Forcing 4-NFE DMD official baseline (chunkwise/causal_forcing.pt)
   - Causal Forcing 32x2 AR Teacher (chunkwise/ar_diffusion.pt)
 
@@ -9,6 +10,7 @@ Outputs standard VBench naming: `{prompt}-{seed}.mp4` (compatible with VBench & 
 from __future__ import annotations
 
 import argparse
+from datetime import timedelta
 import os
 import sys
 import time
@@ -32,6 +34,7 @@ from ar_flowmap.models.causal_wan_hooks import (
     reset_crossattn_cache,
     reset_kv_cache,
 )
+from ar_flowmap.models.meanflow_policy import MeanFlowStudent
 from ar_flowmap.models.piflow_policy import PiFlowStudent
 from ar_flowmap.utils.data import (
     PromptListDataset,
@@ -46,12 +49,16 @@ from ar_flowmap.utils.sdpa_patch import make_shifted_grid, warp_t
 
 def setup_dist():
     if "RANK" in os.environ:
-        dist.init_process_group(backend="nccl")
-        rank = dist.get_rank()
         local_rank = int(os.environ["LOCAL_RANK"])
-        world_size = dist.get_world_size()
         torch.cuda.set_device(local_rank)
         device = torch.device(f"cuda:{local_rank}")
+        dist.init_process_group(
+            backend="nccl",
+            timeout=timedelta(minutes=30),
+            device_id=device,
+        )
+        rank = dist.get_rank()
+        world_size = dist.get_world_size()
     else:
         rank, local_rank, world_size = 0, 0, 1
         device = torch.device("cuda")
@@ -145,7 +152,7 @@ def sample_teacher_euler(
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", type=str, default="configs/p0_causal_forcing_piflow.yaml")
-    parser.add_argument("--mode", type=str, required=True, choices=["piflow", "dmd", "teacher"])
+    parser.add_argument("--mode", type=str, required=True, choices=["piflow", "meanflow", "dmd", "teacher"])
     parser.add_argument("--ckpt", type=str, required=True)
     parser.add_argument("--prompt_file", type=str, required=True)
     parser.add_argument("--vbench_names_file", type=str, default=None, help="Optional original short VBench prompt names matching prompt_file lines")
@@ -196,6 +203,21 @@ def main():
         student.policy_head.load_state_dict(ckpt["policy_head_state_dict"], strict=True)
         kv = allocate_kv_cache(1, device=device, dtype=torch.bfloat16)
         ca = allocate_crossattn_cache(1, device=device, dtype=torch.bfloat16)
+    elif args.mode == "meanflow":
+        ckpt = torch.load(str(resolve_path(args.ckpt)), map_location="cpu", weights_only=True)
+        m = load_causal_wan_model(wan_dir, ckpt_path=None, num_frame_per_block=chunk_frames, dtype=torch.bfloat16)
+        m.load_state_dict(ckpt["backbone_state_dict"], strict=True)
+        m.to(device).eval().requires_grad_(False)
+        cond_mode = str(ckpt.get("cond_mode", "delta"))
+        mf_shift = float(ckpt.get("shift", shift))
+        student = MeanFlowStudent(
+            CausalWanFlowWrapper(m),
+            shift=mf_shift,
+            cond_mode=cond_mode,
+        ).to(device=device, dtype=torch.bfloat16).eval().requires_grad_(False)
+        student.r_time_embed.load_state_dict(ckpt["r_time_embed_state_dict"], strict=True)
+        kv = allocate_kv_cache(1, device=device, dtype=torch.bfloat16)
+        ca = allocate_crossattn_cache(1, device=device, dtype=torch.bfloat16)
     else:
         m = load_causal_wan_model(wan_dir, ckpt_path=resolve_path(args.ckpt), num_frame_per_block=chunk_frames, dtype=torch.bfloat16)
         m.to(device).eval().requires_grad_(False)
@@ -229,7 +251,7 @@ def main():
             emb_cache[pi] = encode_prompts([prompts[pi]], text_enc, tokenizer, device=device)
         pos_emb = emb_cache[pi]
 
-        if args.mode == "piflow":
+        if args.mode in ("piflow", "meanflow"):
             gen = torch.Generator(device=device).manual_seed(sd)
             noise = torch.randn((1, 21, 16, 60, 104), generator=gen, device=device, dtype=torch.float32)
             with torch.amp.autocast("cuda", dtype=torch.bfloat16):

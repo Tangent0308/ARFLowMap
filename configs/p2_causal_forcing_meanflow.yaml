@@ -1,0 +1,72 @@
+# P2: Causal Forcing 1.3B Chunk-wise AR Teacher + Finite-Difference MeanFlow
+# Exact hyperparameters from arXiv:2611.31164v1 Sections 4.2-4.4, 5.1, Appendix C.2-C.5
+
+paths:
+  wan_base_dir: assets/wan_models/Wan2.1-T2V-1.3B
+  teacher_ckpt: assets/checkpoints/causal_forcing/chunkwise/ar_diffusion.pt
+  baseline_dmd_ckpt: assets/checkpoints/causal_forcing/chunkwise/causal_forcing.pt
+  neg_embed_cache: assets/prompts/wan_neg_embed.pt
+  clean_shards_pattern: assets/datasets/wan_14b_shards/**/shard-*.tar
+  vidprom_prompts: assets/prompts/vidprom_filtered_extended.txt
+  vbench_prompts_dir: third_party/Self-Forcing/prompts
+  deepforcing_prompts_dir: third_party/DeepForcing/prompts
+  # Reuse trained Stage 0 Uncertainty Head from P0 (same Causal Forcing 1.3B AR teacher!)
+  uncertainty_ckpt: outputs/p0_causal_forcing_piflow/stage0_uncertainty_b10/uncertainty_head.pt
+  output_root: outputs/p2_causal_forcing_meanflow
+
+model:
+  num_frames: 21
+  chunk_frames: 3
+  num_chunks: 7
+  latent_channels: 16
+  latent_h: 60
+  latent_w: 104
+  timestep_shift: 6.0
+  skip_block_idx: 10        # Block l = 10 (verified in Stage 0 Lipschitz diagnostic)
+  infer_nfe: 4              # 4 deterministic flow-map jumps per chunk, no guidance at inference
+
+meanflow:
+  cond_mode: delta          # "delta" embeds (s - r)*1000 (MeanFlow optimal) | "target_r" embeds r*1000
+  ratio_r_eq_s: 0.25        # Fraction of diagonal instantaneous-velocity queries (r == s)
+  fd_step_u: 0.03125        # 1/32 in unwarped time u -> exact 1 Euler step of 32-step AR teacher
+  time_sampler: uniform     # "uniform" (with shift=6) | "logit_normal"
+  logit_mean: -0.4
+  logit_std: 1.0
+  min_u: 0.01
+  max_u: 1.0
+  adaptive_p: 1.0           # MeanFlow adaptive weighting: w = 1 / (sg[err_sq] + c)^p
+  adaptive_c: 1.0e-3
+  queries_per_chunk: 1      # Number of (r, s) queries per chunk per video
+
+guidance:
+  mode: motion_aware        # motion_aware | skip_layer | cfg | none
+  w_scale: 5.0              # Section 5.1: w = 5
+  gamma_stage1: 1.0         # Section 4.4: Stage 1 disables anti-drifting
+  gamma_stage2: 5.0         # Section 5.1: Stage 2 gamma = 5 for chunks i > 1
+  fixed_skip_weight: 0.0
+
+stage1_tf:
+  updates: 2000             # Appendix C.5: 2,000 teacher-forcing updates for MeanFlow
+  global_batch_size: 32     # Appendix C.5: bs=32 for Causal Forcing teacher (64 for Causal-rCM)
+  lr: 1.0e-5                # Appendix C.5: lr = 1e-5, beta = (0.9, 0.999)
+  beta1: 0.9
+  beta2: 0.999
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  gradient_checkpointing: true
+  save_every: 250
+
+stage2_sf:
+  updates: 2000             # Appendix C.5: 2,000 self-forcing updates for MeanFlow
+  global_batch_size: 32     # Appendix C.5: bs=32 for Causal Forcing teacher
+  lr_student: 2.0e-6        # Appendix C.5: lr = 2e-6, Adam beta = (0, 0.999)
+  beta1: 0.0
+  beta2: 0.999
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  drift_updates_n: 1        # Appendix C.5: n = 1 drift update per student update for MeanFlow
+  lr_drift: 2.0e-6          # Appendix C.5: 2e-6 for n = 1
+  drift_beta1: 0.0
+  drift_beta2: 0.999
+  gradient_checkpointing: true
+  save_every: 250

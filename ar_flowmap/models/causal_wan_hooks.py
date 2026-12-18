@@ -263,6 +263,7 @@ class CausalWanFlowWrapper(nn.Module):
         latents: torch.Tensor,
         sigma: torch.Tensor,
         prompt_embeds: torch.Tensor,
+        extra_time_emb: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         m = self.model
         device = m.patch_embedding.weight.device
@@ -281,6 +282,8 @@ class CausalWanFlowWrapper(nn.Module):
         seq_lens = torch.full((b,), x_tok.size(1), dtype=torch.long)
 
         e = m.time_embedding(sinusoidal_embedding_1d(m.freq_dim, t_scaled.flatten()).type_as(x_tok))
+        if extra_time_emb is not None:
+            e = e + extra_time_emb.to(device=e.device, dtype=e.dtype)
         e0 = m.time_projection(e).unflatten(1, (6, m.dim)).unflatten(0, (b, f))
 
         pe = prompt_embeds.to(device=device, dtype=dtype)
@@ -389,12 +392,13 @@ class CausalWanFlowWrapper(nn.Module):
         soft_skip_weight: Optional[torch.Tensor] = None,
         return_pre_head: bool = False,
         custom_head_fn=None,
+        extra_time_emb: Optional[torch.Tensor] = None,
     ) -> Any:
         """Forward a chunk [B_q, F_c, C, H, W] against read-only history KV[:current_start_frame]."""
         m = self.model
         b, f_c = noisy_chunk.shape[:2]
         x_tok, e, e0, context, grid_sizes, _ = self._prepare_tokens_and_cond(
-            noisy_chunk, sigma, prompt_embeds
+            noisy_chunk, sigma, prompt_embeds, extra_time_emb=extra_time_emb
         )
         current_start = current_start_frame * self.frame_seq_len
         history_len = current_start
