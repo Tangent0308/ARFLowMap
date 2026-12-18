@@ -20,9 +20,9 @@ export ARFM_WORKSPACE="${ARFM_WORKSPACE:-/mnt/bn/strategy-mllm-train/user/tanyue
 export ARFM_EXPERIMENT_ROOT="${ARFM_EXPERIMENT_ROOT:-$ARFM_WORKSPACE/outputs/p2_causal_forcing_meanflow}"
 export ARFM_REPO_URL="${ARFM_REPO_URL:-https://github.com/Tangent0308/ARFLowMap.git}"
 export ARFM_REPO_BRANCH="${ARFM_REPO_BRANCH:-repro/ar-video-flowmap}"
-export ARFM_REPO_COMMIT="${ARFM_REPO_COMMIT:-07ee2c850ff5cda47c151523e37bffe66b725e3a}"
+export ARFM_REPO_COMMIT="${ARFM_REPO_COMMIT:-36593d2ac675bd959560c821dc9a75775724dedc}"
 
-ARFM_SMOKE_RUN_ID="${ARFM_SMOKE_RUN_ID:-mf_smoke_4n_001}"
+ARFM_SMOKE_RUN_ID="${ARFM_SMOKE_RUN_ID:-mf_smoke_4n_002}"
 ARFM_FULL_RUN_ID="${ARFM_FULL_RUN_ID:-mf_full_4n_001}"
 NODE="${ARNOLD_ID:?ARNOLD_ID must be set}"
 
