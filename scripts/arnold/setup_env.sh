@@ -42,6 +42,7 @@ else
     "$UV" venv --python "$ARFM_PYTHON" --no-python-downloads "$ARFM_ENV"
   fi
 
+  export UV_LINK_MODE=copy
   echo "[setup_env] Installing PyTorch 2.8.0+cu128 & cluster dependencies into $ARFM_ENV ..."
   "$UV" pip install --python "$ARFM_ENV/bin/python" \
     --index-url "$ARFM_PIP_INDEX" \
@@ -58,9 +59,12 @@ export PYTHONPATH="$REPO_ROOT:$REPO_ROOT/third_party/Causal-Forcing${PYTHONPATH:
 
 echo "[setup_env] Verifying Python packages & core ARVideoFlowMap imports ..."
 "$VENV_PY" -c '
-import sys, torch, torchvision, diffusers, transformers, accelerate, omegaconf, einops, av, imageio
+import sys, torch, torchvision, diffusers, transformers, accelerate, omegaconf, einops, av, imageio, easydict, matplotlib
 from ar_flowmap.models.meanflow_policy import MeanFlowStudent, TargetTimeEmbedding
 from ar_flowmap.losses.meanflow_loss import compute_meanflow_chunk_loss
+import ar_flowmap.trainers.stage1_meanflow
+import ar_flowmap.trainers.stage2_meanflow
+import ar_flowmap.inference.sample_piflow
 print(
     f"[setup_env] OK | py={sys.version.split()[0]} torch={torch.__version__} "
     f"cuda={torch.version.cuda} diffusers={diffusers.__version__} "
