@@ -15,6 +15,7 @@
 | **代码实现** | [`implementation/training_walkthrough.md`](implementation/training_walkthrough.md) | **逐行执行轨迹精讲**：按单步调试顺序走完 Stage 0 → $\pi$-Flow 核心机制 → Stage 1 → Stage 2 → 5s/30s 推理全流程 | 30 min |
 | **实验与诊断** | [`experiments/experiments_summary.md`](experiments/experiments_summary.md) | **实验全景台账（当前进度核心）**：全部已跑实验清单、真实量化指标（5s Quick-16 / 946×5 VBench / 30s DeepForcing / 多样性）、产物路径、待办消融与 P0–P2 迭代计划 | 10 min |
 | **实验与诊断** | [`experiments/badcase_analysis.md`](experiments/badcase_analysis.md) | **Badcase 深度分析与 9 组对照实验报告**：Exp A/B/C 与 Exp 1/2/3 的完整证据链、4 条坐实结论、零重训 `[S2,S2,S2,S1]` 发现、3 条证伪假设与代码级优化抓手 | 20 min |
+| **实验与诊断** | [`experiments/meanflow_4node_guide.md`](experiments/meanflow_4node_guide.md) | **MeanFlow 四机（32×H100）运行指南**：ARNOLD 4 机启动模板、`/tmp` 本地隔离、实时监控、熔断排障与 dev 机评测命令 | 10 min |
 | **实验与诊断** | [`experiments/feishu_report_draft.md`](experiments/feishu_report_draft.md) | **飞书汇报图文草稿**：面向汇报的精炼版复现结果与内嵌对比视频/关键帧说明（配套脚本 [`scripts/push_to_feishu.py`](../scripts/push_to_feishu.py)） | 10 min |
 
 ---

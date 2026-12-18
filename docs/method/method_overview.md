@@ -82,3 +82,16 @@ $$v^\star(x_t^i, t \mid c_{\text{hist}}) = v_\phi + (w - 1)\bigl(v_\phi - v_\phi
 - **LSD 模仿损失（Eq. 4）**：每 chunk 取 $M=8$ 个源状态（`[128, 112, ..., 16]`，Stage 2 中复用 4-NFE 前向零额外 NFE 抽出），最大跳跃距离 `64` 格（0.5），在中点 $t_{\text{mid}}$ 查询脱梯度的引导教师 $v^\star$：
   $$\mathcal{L}_{\text{LSD}} = \mathbb{E}\Bigl\|\pi_\theta(j \mid x_s^i, s, c_{\text{hist}}) - v^\star\!\bigl(\operatorname{sg}[\hat{x}_{t_{\text{mid}}}^i],\; t_{\text{mid}} \mid c_{\text{hist}}\bigr)\Bigr\|^2.$$
 - **极高训练效率**：Stage 1（64 步）+ Stage 2（64 步）总计仅 **128 次学生更新**（vs CD/MeanFlow 需要 `2000 + 2000 = 4000` 步），单机 8×H100 约 **15.3 小时**即可跑完三阶段全流程。
+
+---
+
+## 5. 第二蒸馏目标：Finite-Difference MeanFlow（ESD，本仓库已完整实现）
+
+除 $\pi$-Flow（LSD）外，论文（Appendix C.2 & C.5）同样将相同的双引导公式 $v^\star$ 接入 **MeanFlow（Eulerian Self-Distillation, ESD）**，代码已完整落地在 [`ar_flowmap/models/meanflow_policy.py`](../../ar_flowmap/models/meanflow_policy.py)、[`ar_flowmap/losses/meanflow_loss.py`](../../ar_flowmap/losses/meanflow_loss.py) 及 Stage 1/2 训练器中：
+
+- **双时间参数化**：不修改输出头，在 Wan2.1 的 `time_embedding` 输出之后、`time_projection` 与 `head` 之前叠加一个**末层全零初始化**的目标时间 MLP `TargetTimeEmbedding`（默认嵌入区间宽度 $(s - r)\times 1000$，仅增 ~2.76M 参数），预测平均速度 $u_\theta(x_s^i, r, s \mid c_{\text{hist}})$，保证第 0 步与预训练 AR 教师逐位恒等：
+  $$\Phi^\theta_{r \leftarrow s}(x_s^i \mid c_{\text{hist}}) = x_s^i - (s - r)\, u_\theta(x_s^i, r, s \mid c_{\text{hist}}).$$
+- **免 JVP 有限差分目标 + 自适应加权**：沿引导教师 $v^\star(x_s^i, s \mid c_{\text{hist}})$ 走单步 Euler 步 $\tilde{x}_t^i = x_s^i - (s - t)\,v^\star$（对应 32 步教师网格 $\Delta u = 1/32$，$r \le t < s$），用有限差分近似全导数 $\frac{\mathrm{d}}{\mathrm{d}s}u_\theta$，规避视频 DiT 上的昂贵二阶/JVP 开销，并对每个样本施加 MeanFlow 自适应权重 $w = (\operatorname{sg}[\|\Delta\|^2] + c)^{-p}$（$p=1.0, c=10^{-3}$）：
+  $$u_{\text{target}} = v^\star(x_s^i, s \mid c_{\text{hist}}) - (s - r)\,\operatorname{sg}\!\left[\frac{u_\theta(x_s^i, r, s \mid c_{\text{hist}}) - u_\theta(\tilde{x}_t^i, r, t \mid c_{\text{hist}})}{s - t}\right].$$
+- **Stage 2 确定性跳跃源状态（无重加噪）与 $n=1$ 漂移更新**：记学生 4-NFE 确定性采样网格为 $s_0 = 1 > s_1 > s_2 > s_3 > 0$（`shift = 6`），对采样源时刻 $s$ 取最后一个满足 $s_k \ge s$ 的节点做一次确定性跳跃 $x_s^i = \Phi^\theta_{s \leftarrow s_k}(x_{s_k}^i \mid \hat{x}_0^{<i})$；每步学生更新（`2,000` 步，`lr = 2e-6`, $\beta=(0, 0.999)$）后仅复用该批 rollout 更新 Drift Model $n = 1$ 步（`lr = 2e-6`）。
+

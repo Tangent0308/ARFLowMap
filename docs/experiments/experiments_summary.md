@@ -21,7 +21,8 @@
 | **E8** | Badcase 机制验证 9 组对照实验 | Exp A/B/C + Exp 1/2/3A/3B/3C/3D | ~1.5 h | 坐实 4 条根因，证伪 3 条猜想，验证零重训 `[S2,S2,S2,S1]` 有效 | [`diagnostics/`](../../diagnostics/) | ✅ 完成 |
 | **E9** | **P0 改进重训**：低噪段衰减 $\gamma(\sigma) \to 1$ | 改 `guided_teacher.py` & `uncertainty_head.py`，重跑 Stage 2 | 预计 ~10 h | 消除低噪声颗粒碎屑并保持 30s 防漂移 | 待执行 | ⏳ 待办 (P0) |
 | **E10** | 论文 Table 6 完整消融 | `--disable_antidrift` 与 `--guidance_mode cfg`（代码已内置） | 预计 ~30 h | 补齐 `-anti-drifting` / `-motion-aware` / `-both` 对照 | 待执行 | ⏳ 待办 (P1) |
-| **E11** | 扩展 `Causal-rCM` 教师 / CD / MeanFlow | 复现论文另一底座（30s $\Delta\text{IQ}\approx -1.64$）及额外目标 | 视排期 | 抬高 1.3B 教师上限与目标覆盖 | 待执行 | ⏳ 待办 (P2) |
+| **E11** | **MeanFlow 复现**（Causal Forcing 1.3B + FD MeanFlow） | 2000+2000 步，`bs=32`，`n=1` drift，复用 Stage 0 | 单测 + 2 卡冒烟已通过（Stage 1 `12.9s`/accum1, Stage 2 `37.7s`/accum1） | 代码、单测与 5s/30s 推理全通，待启动全量 2000+2000 训练（对齐论文 5s `84.20` / 30s `ΔIQ −6.50`） | [`scripts/run_meanflow_all.sh`](../../scripts/run_meanflow_all.sh) & [`tests/test_meanflow_smoke.py`](../../tests/test_meanflow_smoke.py) | 🟡 代码就绪 / 待长训 |
+| **E12** | 扩展 `Causal-rCM` 教师 / CD 目标 | 复现论文另一底座（30s $\Delta\text{IQ}\approx -1.64$）及 CD 目标 | 视排期 | 抬高 1.3B 教师上限与目标覆盖 | 待执行 | ⏳ 待办 (P2) |
 
 ---
 

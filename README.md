@@ -19,7 +19,8 @@
 | **5s 评测**：Quick-16 对照 + 全量 946×5 官方 16 维 VBench + 多样性 | ✅ 已完成 | **VBench Total `84.16` / Quality `85.16` / Semantic `80.17` / Dynamic `75.0`**；同口径 V-JEPA 2 多样性比 14B DMD 高 **`+12.8%`** | [`docs/experiments/experiments_summary.md`](docs/experiments/experiments_summary.md) |
 | **30s 评测**：DeepForcing 16×2 长视频漂移（对齐 Table 2 & 4） | ✅ 已完成 | Stage 1 → 2：**$\Delta\text{IQ}\; -7.51 \to -4.71$ (`+2.80`)**、**$\Delta\text{AQ}\; -10.67 \to -8.07$ (`+2.60`)**、**DD `49.4 → 69.3` (`+19.9`)** | [`docs/experiments/experiments_summary.md`](docs/experiments/experiments_summary.md) |
 | **Badcase 深度诊断**：9 组可控机制实验（Exp A/B/C + Exp 1/2/3） | ✅ 已完成 | 坐实 5s/30s 碎屑源于 Stage 2 低噪声步过强引导；验证零重训 `[S2,S2,S2,S1]` 有效；证伪 VAE 溢出与 PC 猜想 | [`docs/experiments/badcase_analysis.md`](docs/experiments/badcase_analysis.md) |
-| **下一步迭代**：P0 低噪衰减 $\gamma(\sigma)\to 1$ 重训 / Table 6 消融 / Causal-rCM | ⏳ 待执行 | 明确代码修改点与现成 CLI 开关（`--disable_antidrift`, `--guidance_mode cfg`） | [`docs/experiments/experiments_summary.md`](docs/experiments/experiments_summary.md) |
+| **MeanFlow 复现代码**：双时间嵌入 + 有限差分自适应损失 + Stage 1/2 + 5s/30s 推理 | ✅ 代码就绪 & 冒烟通过 | ODE 单测 `MSE=6.1e-4`、Wan 1.3B 第 0 步恒等 `0.0`、2 卡 DDP Stage 1/2 与 5s/DeepForcing 推理全链路通过（待启动 2000+2000 全量长训） | [`docs/method/method_overview.md`](docs/method/method_overview.md) |
+| **下一步迭代**：P0 低噪衰减 $\gamma(\sigma)\to 1$ 重训 / MeanFlow 全量长训 / Table 6 消融 | ⏳ 待执行 | 均已配好独立 YAML 与一键脚本（`scripts/run_meanflow_all.sh`、`--disable_antidrift`、`--guidance_mode cfg`） | [`docs/experiments/experiments_summary.md`](docs/experiments/experiments_summary.md) |
 
 ---
 
@@ -45,23 +46,28 @@ ARVideoFlowMap/
 ├── .gitignore                             # 忽略 assets/、outputs/、third_party/、diagnostics/*.png 等大文件
 ├── pyrightconfig.json                     # IDE Python 类型检查配置
 ├── configs/
-│   └── p0_causal_forcing_piflow.yaml      # Fast-Track P0 全套超参配置
+│   ├── p0_causal_forcing_piflow.yaml      # Fast-Track P0 全套超参配置（π-Flow K=128）
+│   └── p2_causal_forcing_meanflow.yaml    # P2 MeanFlow 全套超参配置（Finite-Difference + Adaptive Weight）
 ├── ar_flowmap/                            # 核心算法与训练/推理/评测源码包
 │   ├── models/
-│   │   ├── causal_wan_hooks.py            # CausalWanFlowWrapper：只读广播 KV-Cache、Packed-TF、block-10 软跳跃 Hook
+│   │   ├── causal_wan_hooks.py            # CausalWanFlowWrapper：只读广播 KV-Cache、Packed-TF、block-10 软跳跃 Hook 与额外时间嵌入
 │   │   ├── uncertainty_head.py            # 帧内 Transformer UncertaintyHead + 3×3 平滑 + 64-bin 线性插值归一化
-│   │   └── piflow_policy.py               # DiscreteVelocityHead (K=128)、单矩阵融合闭式积分、PiFlowStudent 4-NFE 采样
+│   │   ├── piflow_policy.py               # DiscreteVelocityHead (K=128)、单矩阵融合闭式积分、PiFlowStudent 4-NFE 采样
+│   │   └── meanflow_policy.py             # 零初始化目标时间嵌入 TargetTimeEmbedding + MeanFlowStudent 4-NFE 确定性采样
 │   ├── guidance/
 │   │   └── guided_teacher.py              # GuidedARTeacher：Eq.(1) Motion-Aware + Eq.(2) Anti-Drifting 统一接口
 │   ├── losses/
-│   │   └── piflow_loss.py                 # Eq.(4) π-Flow LSD 损失 + 附录 C.4 在线 Drift Model 逐 chunk 损失
+│   │   ├── piflow_loss.py                 # Eq.(4) π-Flow LSD 损失 + 附录 C.4 在线 Drift Model 逐 chunk 损失
+│   │   └── meanflow_loss.py               # 附录 C.2/C.5 有限差分 MeanFlow 损失 + 自适应加权 + Stage 2 确定性跳跃源状态
 │   ├── trainers/
 │   │   ├── train_uncertainty.py           # Stage 0：UncertaintyHead 训练 + 64-bin 标定 + Fig.4/5 诊断
 │   │   ├── stage1_piflow.py               # Stage 1：Teacher-Forcing π-Flow 8卡 DDP 训练（64 updates）
-│   │   └── stage2_piflow.py               # Stage 2：Self-Forcing π-Flow + Drift Model 8卡 ZeRO-1 训练（64 updates）
+│   │   ├── stage2_piflow.py               # Stage 2：Self-Forcing π-Flow + Drift Model 8卡 ZeRO-1 训练（64 updates）
+│   │   ├── stage1_meanflow.py             # Stage 1：Teacher-Forcing MeanFlow 8卡 DDP 训练（2,000 updates）
+│   │   └── stage2_meanflow.py             # Stage 2：Self-Forcing MeanFlow + Drift Model (n=1) 8卡 ZeRO-1 训练（2,000 updates）
 │   ├── inference/
-│   │   ├── sample_piflow.py               # 5s 分布式采样（支持 piflow / dmd / teacher 三模式同条件对比）
-│   │   └── sample_30s_deepforcing.py      # 30s Deep Forcing (Deep Sink + PC) 长视频分布式采样
+│   │   ├── sample_piflow.py               # 5s 分布式采样（支持 piflow / meanflow / dmd / teacher 四模式同条件对比）
+│   │   └── sample_30s_deepforcing.py      # 30s Deep Forcing 长视频分布式采样（支持 piflow / meanflow / dmd）
 │   ├── eval/
 │   │   ├── eval_vbench.py                 # 5s VBench 与 30s 16-clip VBench-Long (ΔIQ / ΔAQ)
 │   │   ├── eval_vbench_parallel.py        # 8 卡并行跑全部 16 维度官方 VBench 并聚合总分
@@ -71,9 +77,14 @@ ARVideoFlowMap/
 │       ├── sdpa_patch.py                  # Hopper cuDNN FA3 强制启用 + shift=6 时间网格工具
 │       └── data.py                        # Wan_datasets tar 分片懒加载器、Prompt 加载、umT5 / VAE 封装
 ├── scripts/
-│   ├── run_p0_all.sh                      # Stage 0 → Stage 1 → Stage 2 → 5s 采样与评测一键脚本
+│   ├── arnold/                            # ★ ARNOLD 4 机 (32×H100) 编排脚本：bootstrap / run / setup_env + 4 套 presets
+│   ├── run_p0_all.sh                      # π-Flow Stage 0 → Stage 1 → Stage 2 → 5s 采样与评测一键脚本
+│   ├── run_meanflow_all.sh                # MeanFlow 单机 8 卡 Stage 1 → Stage 2 → 5s/30s 采样与评测一键脚本
 │   ├── make_extra_cases.py                # 生成三路同步对比 MP4 与关键帧拼图
 │   └── push_to_feishu.py                  # 同步 docs/experiments/feishu_report_draft.md 到飞书 Wiki
+├── requirements-arnold.txt                # ARNOLD 节点本地 venv 依赖锁表（Python 3.11 + PyTorch 2.8+cu128）
+├── tests/
+│   └── test_meanflow_smoke.py             # MeanFlow ODE 收敛、第 0 步恒等性、梯度流与 Stage 2 跳跃单测
 ├── diagnostics/                           # 5 个 Badcase 机制验证脚本（.py 纳入 Git，生成 PNG 本地保留）
 ├── docs/                                  # ★ 规范分类的技术文档中心（总索引见 docs/README.md）
 │   ├── README.md                          # 文档目录与按角色阅读路线
@@ -86,6 +97,7 @@ ARVideoFlowMap/
 │   └── experiments/
 │       ├── experiments_summary.md         # 实验全景台账、量化指标与下一步 Roadmap
 │       ├── badcase_analysis.md            # Badcase 深度分析与 9 组对照实验报告
+│       ├── meanflow_4node_guide.md        # ★ MeanFlow ARNOLD 4 机 (32×H100) 运行与监控指南
 │       └── feishu_report_draft.md         # 飞书汇报图文草稿
 ├── third_party/                           # 上游只读仓库（.gitignore 忽略，版本锁定见第 6 节）
 ├── assets/                                # 本地大资产（48 GB，.gitignore 忽略）：权重、tar 数据、prompts
@@ -134,8 +146,9 @@ ARVideoFlowMap/
 
 ### 5.2 三阶段端到端训练（单机 8×H100）
 ```bash
-# 方式 A：直接运行一键脚本（Stage 0 -> Stage 1 -> Stage 2 -> 5s 采样与评测）
-bash "$PROJ/scripts/run_p0_all.sh"
+# 方式 A：直接运行一键脚本（π-Flow 或 MeanFlow）
+bash "$PROJ/scripts/run_p0_all.sh"          # π-Flow Stage 0 -> Stage 1 -> Stage 2 -> 评测
+bash "$PROJ/scripts/run_meanflow_all.sh"    # MeanFlow Stage 1 (2000) -> Stage 2 (2000, n=1) -> 5s/30s 评测（复用 Stage 0）
 
 # 方式 B：按阶段独立运行
 # Stage 0: Uncertainty Head + 64-bin 标定 (~16 min)

@@ -13,33 +13,41 @@
 ```text
 ARVideoFlowMap/
 ├── configs/
-│   └── p0_causal_forcing_piflow.yaml          # Causal Forcing 1.3B + π-Flow 完整超参配置
+│   ├── p0_causal_forcing_piflow.yaml          # Causal Forcing 1.3B + π-Flow 完整超参配置
+│   └── p2_causal_forcing_meanflow.yaml        # Causal Forcing 1.3B + Finite-Difference MeanFlow 超参配置
 ├── ar_flowmap/
 │   ├── utils/
 │   │   ├── sdpa_patch.py                      # Hopper cuDNN FA3 注意力替换 + shift=6 时间网格工具
 │   │   └── data.py                            # Wan_datasets tar 分片加载器、Prompt 加载、umT5 / VAE 封装
 │   ├── models/
-│   │   ├── causal_wan_hooks.py                # CausalWanModel 封装：只读广播 KV-Cache、Packed-TF、block-l 特征截获与软跳跃
+│   │   ├── causal_wan_hooks.py                # CausalWanModel 封装：只读广播 KV-Cache、Packed-TF、block-l 特征截获、软跳跃与可选额外时间嵌入
 │   │   ├── uncertainty_head.py                # 单层 frame-local Transformer 不确定度头 + 64-bin 线性插值归一化器
-│   │   └── piflow_policy.py                   # K=128 离散速度头、复制初始化、单矩阵融合闭式积分、4-NFE 采样器
+│   │   ├── piflow_policy.py                   # K=128 离散速度头、复制初始化、单矩阵融合闭式积分、4-NFE 采样器
+│   │   └── meanflow_policy.py                 # 零初始化目标时间嵌入 TargetTimeEmbedding + MeanFlowStudent 4-NFE 确定性采样器
 │   ├── guidance/
 │   │   └── guided_teacher.py                  # Eq.(1) Motion-Aware + Eq.(2) Anti-Drifting 统一引导教师
 │   ├── losses/
-│   │   └── piflow_loss.py                     # Eq.(4) π-Flow LSD 损失 + 附录 C.4 在线 Drift Model 流匹配损失
+│   │   ├── piflow_loss.py                     # Eq.(4) π-Flow LSD 损失 + 附录 C.4 在线 Drift Model 流匹配损失
+│   │   └── meanflow_loss.py                   # 附录 C.2/C.5 有限差分 MeanFlow ESD 损失 + 自适应加权 + Stage 2 确定性跳跃源状态
 │   ├── trainers/
 │   │   ├── train_uncertainty.py               # Stage 0：Uncertainty Head 训练 + 64-bin 标定 + Fig.4/5 诊断
 │   │   ├── stage1_piflow.py                   # Stage 1：Teacher-Forcing π-Flow 8 卡分布式训练（64 updates）
-│   │   └── stage2_piflow.py                   # Stage 2：Self-Forcing π-Flow + 在线 Drift Model 8 卡训练（64 updates）
+│   │   ├── stage2_piflow.py                   # Stage 2：Self-Forcing π-Flow + 在线 Drift Model 8 卡训练（64 updates）
+│   │   ├── stage1_meanflow.py                 # Stage 1：Teacher-Forcing MeanFlow 8 卡分布式训练（2,000 updates）
+│   │   └── stage2_meanflow.py                 # Stage 2：Self-Forcing MeanFlow + 在线 Drift Model (n=1) 8 卡训练（2,000 updates）
 │   ├── inference/
-│   │   ├── sample_piflow.py                   # 5s 分布式采样（支持 π-Flow 4-NFE / 官方 DMD 4-NFE / 32×2 Teacher）
-│   │   └── sample_30s_deepforcing.py          # 30s Deep Forcing (Deep Sink + Participative Compression) 分布式采样
+│   │   ├── sample_piflow.py                   # 5s 分布式采样（支持 π-Flow / MeanFlow / 官方 DMD / 32×2 Teacher）
+│   │   └── sample_30s_deepforcing.py          # 30s Deep Forcing 分布式采样（支持 π-Flow / MeanFlow / DMD）
 │   └── eval/
 │       ├── eval_vbench.py                     # 官方 5s VBench 与 30s 16-clip VBench-Long (ΔIQ / ΔAQ)
 │       ├── eval_vbench_parallel.py            # 8 卡并行跑全部 16 维度官方 VBench 并聚合总分
 │       ├── eval_diversity.py                  # V-JEPA 2 / VideoMAE 跨 5-seed 成对余弦/L2 多样性评测
 │       └── compare_side_by_side.py            # 5s / 30s 关键帧拼图工具
+├── tests/
+│   └── test_meanflow_smoke.py                 # MeanFlow 合成 ODE 收敛、第 0 步恒等性、梯度与 Stage 2 跳跃单测
 └── scripts/
-    └── run_p0_all.sh                          # 端到端一键复现脚本
+    ├── run_p0_all.sh                          # π-Flow 端到端一键复现脚本
+    └── run_meanflow_all.sh                    # MeanFlow 端到端一键复现脚本
 ```
 
 ### 论文核心组件 ↔ 代码位置速查表
@@ -53,7 +61,8 @@ ARVideoFlowMap/
 | Sec. 4.2, App. C.4 | 在线 Drift Model $v_\psi$（仅 $i>1$ chunks，$n=5$ 步更新） | `ar_flowmap/losses/piflow_loss.py:179` (`compute_drift_model_loss`)<br>`ar_flowmap/trainers/stage2_piflow.py:328` (Phase B 循环) |
 | Sec. 4.4, Eq. (2) | 统一引导目标速度 $v^\star = v_\phi + (w-1)(v_\phi - v_\phi^-) + (\gamma-1)(v_\phi - v_\psi)$ | `ar_flowmap/guidance/guided_teacher.py:49` (`GuidedARTeacher.predict_guided_chunk`) |
 | App. C.2, C.5, Eq. (4) | $\pi$-Flow（$K=128$ 离散速度策略 + 闭式积分 + $M=8$ 源状态 + 最大跳跃 0.5） | `ar_flowmap/models/piflow_policy.py:16,187` (`DiscreteVelocityHead`, `PiFlowStudent`)<br>`ar_flowmap/losses/piflow_loss.py:14,45` (`sample_source_and_target_indices`, `compute_piflow_chunk_loss`) |
-| Sec. 4.4 | 两阶段蒸馏：Stage 1 Teacher-Forcing → Stage 2 Self-Forcing | `ar_flowmap/trainers/stage1_piflow.py:139` / `ar_flowmap/trainers/stage2_piflow.py:135` |
+| App. C.2, C.5 | Finite-Difference MeanFlow（零初始化 $r$ 嵌入 + 免 JVP 单步有限差分 + 自适应加权 + Stage 2 确定性跳跃） | `ar_flowmap/models/meanflow_policy.py:32,76` (`TargetTimeEmbedding`, `MeanFlowStudent`)<br>`ar_flowmap/losses/meanflow_loss.py:25,79,122,163` (`sample_meanflow_times`, `compute_fd_meanflow_target`, `build_sf_meanflow_source_states`, `compute_meanflow_chunk_loss`) |
+| Sec. 4.4 | 两阶段蒸馏：Stage 1 Teacher-Forcing → Stage 2 Self-Forcing | $\pi$-Flow: `ar_flowmap/trainers/stage1_piflow.py:139` / `stage2_piflow.py:135`<br>MeanFlow: `ar_flowmap/trainers/stage1_meanflow.py:124` / `stage2_meanflow.py:138` |
 | Sec. 5.1, App. C.6 | 5s 4-NFE 推理、30s Deep Forcing 推理与多维评测 | `ar_flowmap/inference/sample_piflow.py` / `sample_30s_deepforcing.py`<br>`ar_flowmap/eval/eval_vbench_parallel.py`, `eval_vbench.py`, `eval_diversity.py` |
 
 ---
