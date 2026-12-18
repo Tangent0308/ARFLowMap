@@ -1,0 +1,7 @@
+{
+  "python.defaultInterpreterPath": "/opt/tiger/arflowmap_venv/bin/python",
+  "python.analysis.extraPaths": [
+    "${workspaceFolder}",
+    "${workspaceFolder}/third_party/Causal-Forcing"
+  ]
+}

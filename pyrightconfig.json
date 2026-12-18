@@ -1,0 +1,14 @@
+{
+  "venvPath": "/opt/tiger",
+  "venv": "arflowmap_venv",
+  "extraPaths": [
+    ".",
+    "third_party/Causal-Forcing"
+  ],
+  "exclude": [
+    "**/__pycache__",
+    "outputs",
+    "assets",
+    "diagnostics"
+  ]
+}

@@ -1,0 +1,31 @@
+# Python & IDE
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv
+venv/
+.DS_Store
+
+# Large local assets, checkpoints, datasets, and experiment outputs (kept on NAS, never tracked in Git)
+assets/
+outputs/
+third_party/
+
+# Diagnostic plots & generated media binaries (keep diagnostic .py source scripts tracked!)
+diagnostics/*.png
+diagnostics/*.jpg
+diagnostics/*.mp4
+*.mp4
+*.gif
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.bin
+*.tar
+*.zip
+*.log
