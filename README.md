@@ -19,8 +19,8 @@
 | **5s 评测**：Quick-16 对照 + 全量 946×5 官方 16 维 VBench + 多样性 | ✅ 已完成 | **VBench Total `84.16` / Quality `85.16` / Semantic `80.17` / Dynamic `75.0`**；同口径 V-JEPA 2 多样性比 14B DMD 高 **`+12.8%`** | [`docs/experiments/experiments_summary.md`](docs/experiments/experiments_summary.md) |
 | **30s 评测**：DeepForcing 16×2 长视频漂移（对齐 Table 2 & 4） | ✅ 已完成 | Stage 1 → 2：**$\Delta\text{IQ}\; -7.51 \to -4.71$ (`+2.80`)**、**$\Delta\text{AQ}\; -10.67 \to -8.07$ (`+2.60`)**、**DD `49.4 → 69.3` (`+19.9`)** | [`docs/experiments/experiments_summary.md`](docs/experiments/experiments_summary.md) |
 | **Badcase 深度诊断**：9 组可控机制实验（Exp A/B/C + Exp 1/2/3） | ✅ 已完成 | 坐实 5s/30s 碎屑源于 Stage 2 低噪声步过强引导；验证零重训 `[S2,S2,S2,S1]` 有效；证伪 VAE 溢出与 PC 猜想 | [`docs/experiments/badcase_analysis.md`](docs/experiments/badcase_analysis.md) |
-| **MeanFlow 复现代码**：双时间嵌入 + 有限差分自适应损失 + Stage 1/2 + 5s/30s 推理 | ✅ 代码就绪 & 冒烟通过 | ODE 单测 `MSE=6.1e-4`、Wan 1.3B 第 0 步恒等 `0.0`、2 卡 DDP Stage 1/2 与 5s/DeepForcing 推理全链路通过（待启动 2000+2000 全量长训） | [`docs/method/method_overview.md`](docs/method/method_overview.md) |
-| **下一步迭代**：P0 低噪衰减 $\gamma(\sigma)\to 1$ 重训 / MeanFlow 全量长训 / Table 6 消融 | ⏳ 待执行 | 均已配好独立 YAML 与一键脚本（`scripts/run_meanflow_all.sh`、`--disable_antidrift`、`--guidance_mode cfg`） | [`docs/experiments/experiments_summary.md`](docs/experiments/experiments_summary.md) |
+| **MeanFlow 全量复现（4 机 32×H100）**：Stage 1 (2000) + Stage 2 (2000, $n=1$) + 5s/30s 全量评测 | ✅ 已完成 | **5s VBench Total `83.53` / Quality `84.25` / Semantic `80.65`（超 $\pi$-Flow） / V-JEPA 2 `0.1157`**；30s **$\Delta\text{IQ} = -4.50$ / $\Delta\text{AQ} = -8.66$**，总训练耗时 ~13.3 h | [`docs/experiments/experiments_summary.md`](docs/experiments/experiments_summary.md) |
+| **下一步迭代**：P0 低噪衰减 $\gamma(\sigma)\to 1$ 重训 / Table 6 消融 / 过滤静态分片提 Dynamic | ⏳ 待执行 | 均已配好独立 YAML 与 CLI 开关（`--disable_antidrift`、`--guidance_mode cfg`） | [`docs/experiments/experiments_summary.md`](docs/experiments/experiments_summary.md) |
 
 ---
 
@@ -115,14 +115,17 @@ ARVideoFlowMap/
 | AR Teacher, CFG (32×2) | 论文 Table 1 | — | 84.46 | 85.11 | 81.86 | 77.8 | 0.0882 |
 | Causal Forcing DMD† | 论文 Table 1 | 14B 双向 | 84.74 | 85.41 | 82.02 | 83.9 | 0.0745 |
 | Ours ($\pi$-Flow) | 论文 Table 1 | 1.3B AR | **84.76** | **85.83** | **80.46** | **88.3** | **0.0964** |
-| **Ours Stage 2 $\pi$-Flow（本机复现）** | **本机 946×5** | **1.3B AR** | **84.16** | **85.16** | **80.17** | **75.0** | **0.1156** *(Quick-16 较 14B DMD +12.8%)* |
+| Ours (MeanFlow) | 论文 Table 1 | 1.3B AR | 84.20 | 84.80 | **81.80** | 69.7 | 0.0842 |
+| **Ours Stage 2 $\pi$-Flow（本机 P0 复现）** | **本机 946×5** | **1.3B AR** | **84.16** | **85.16** | 80.17 | **75.0** | **0.1156** *(Quick-16 较 14B DMD +12.8%)* |
+| **Ours Stage 2 MeanFlow（本机 P2 四机复现）** | **本机 946×5** | **1.3B AR** | **83.53** | **84.25** | **80.65** | 60.3 | **0.1157** *(高多样性无坍塌)* |
 
 ### 4.2 30s 长视频抗漂移：DeepForcing KV-Cache（16×2，对齐 Table 2 & 4）
 
 | 模型（30s, 16-clip VBench-Long） | DD ↑ | AQ ↑ | IQ ↑ | $\Delta\text{IQ}$ ↑ (越近 0 越好) | $\Delta\text{AQ}$ ↑ (越近 0 越好) |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | Ours Stage 1 $\pi$-Flow（无抗漂移） | 49.4 | 57.53 | 63.55 | −7.51 | −10.67 |
-| **Ours Stage 2 $\pi$-Flow（完整版）** | **69.3 (+19.9)** | **59.02** | **66.91 (+3.36)** | **−4.71 (+2.80)** | **−8.07 (+2.60)** |
+| **Ours Stage 2 $\pi$-Flow（本机 P0 完整版）** | **69.3 (+19.9)** | **59.02** | **66.91 (+3.36)** | **−4.71 (+2.80)** | **−8.07 (+2.60)** |
+| **Ours Stage 2 MeanFlow（本机 P2 四机完整版）** | 25.6 | 58.93 | 65.92 | **−4.50** | −8.66 |
 | Official CF DMD†（14B 同口径） | 84.2 | 62.60 | 71.88 | −2.19 | −3.70 |
 
 > 完整 16 维度明细、Quick-16 三模型对比、偏差归因以及 9 组 Badcase 机制验证（含零重训 `[S2,S2,S2,S1]` 消除颗粒碎屑的发现）详见 [`docs/experiments/experiments_summary.md`](docs/experiments/experiments_summary.md) 与 [`docs/experiments/badcase_analysis.md`](docs/experiments/badcase_analysis.md)。

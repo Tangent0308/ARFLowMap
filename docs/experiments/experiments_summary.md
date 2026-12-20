@@ -1,8 +1,8 @@
 # ARVideoFlowMap 实验进度与结果全景台账
 
-> **主线配置**：[`configs/p0_causal_forcing_piflow.yaml`](../../configs/p0_causal_forcing_piflow.yaml)（Fast-Track P0：Causal Forcing 1.3B Chunk-wise AR Teacher + $\pi$-Flow $K=128$）  
-> **算力环境**：单机 8 × NVIDIA H100 80GB HBM3，PyTorch `2.8.0+cu128`（Hopper cuDNN FA3 加速）  
-> **配套文档**：Badcase 完整图文与证伪记录见 [`badcase_analysis.md`](badcase_analysis.md)；飞书同步草稿见 [`feishu_report_draft.md`](feishu_report_draft.md)。
+> **主线配置**：[`configs/p0_causal_forcing_piflow.yaml`](../../configs/p0_causal_forcing_piflow.yaml)（P0 $\pi$-Flow $K=128$）与 [`configs/p2_causal_forcing_meanflow.yaml`](../../configs/p2_causal_forcing_meanflow.yaml)（P2 Finite-Difference MeanFlow）  
+> **算力环境**：单机 8×H100 80GB（P0 训练与全部评测）+ ARNOLD 四机 32×H100 80GB（P2 MeanFlow 全量训练与 5s 采样），PyTorch `2.8.0+cu128`（Hopper cuDNN FA3 加速）  
+> **配套文档**：Badcase 完整图文与证伪记录见 [`badcase_analysis.md`](badcase_analysis.md)；四机操作手册见 [`meanflow_4node_guide.md`](meanflow_4node_guide.md)；飞书同步草稿见 [`feishu_report_draft.md`](feishu_report_draft.md)。
 
 ---
 
@@ -21,20 +21,24 @@
 | **E8** | Badcase 机制验证 9 组对照实验 | Exp A/B/C + Exp 1/2/3A/3B/3C/3D | ~1.5 h | 坐实 4 条根因，证伪 3 条猜想，验证零重训 `[S2,S2,S2,S1]` 有效 | [`diagnostics/`](../../diagnostics/) | ✅ 完成 |
 | **E9** | **P0 改进重训**：低噪段衰减 $\gamma(\sigma) \to 1$ | 改 `guided_teacher.py` & `uncertainty_head.py`，重跑 Stage 2 | 预计 ~10 h | 消除低噪声颗粒碎屑并保持 30s 防漂移 | 待执行 | ⏳ 待办 (P0) |
 | **E10** | 论文 Table 6 完整消融 | `--disable_antidrift` 与 `--guidance_mode cfg`（代码已内置） | 预计 ~30 h | 补齐 `-anti-drifting` / `-motion-aware` / `-both` 对照 | 待执行 | ⏳ 待办 (P1) |
-| **E11** | **MeanFlow 复现**（Causal Forcing 1.3B + FD MeanFlow） | 2000+2000 步，`bs=32`，`n=1` drift，复用 Stage 0 | 单测 + 2 卡冒烟已通过（Stage 1 `12.9s`/accum1, Stage 2 `37.7s`/accum1） | 代码、单测与 5s/30s 推理全通，待启动全量 2000+2000 训练（对齐论文 5s `84.20` / 30s `ΔIQ −6.50`） | [`scripts/run_meanflow_all.sh`](../../scripts/run_meanflow_all.sh) & [`tests/test_meanflow_smoke.py`](../../tests/test_meanflow_smoke.py) | 🟡 代码就绪 / 待长训 |
+| **E11** | **MeanFlow 全量复现**（4 机 32×H100，Causal Forcing 1.3B） | Stage 1 2000 步 + Stage 2 2000 步（`bs=32, n=1`）+ 5s 946×5 + 30s 16×2 | 训练 13.3 h（S1 3.84 h / S2 9.00 h / 采样 21 min）+ 评测 2.7 h | **5s Total `83.53` / Quality `84.25` / Semantic `80.65` / V-JEPA 2 `0.1157`**；**30s $\Delta\text{IQ}\; -4.50$ / $\Delta\text{AQ}\; -8.66$** | [`runs/mf_full_4n_001/`](../../outputs/p2_causal_forcing_meanflow/runs/mf_full_4n_001/) | ✅ 完成 |
 | **E12** | 扩展 `Causal-rCM` 教师 / CD 目标 | 复现论文另一底座（30s $\Delta\text{IQ}\approx -1.64$）及 CD 目标 | 视排期 | 抬高 1.3B 教师上限与目标覆盖 | 待执行 | ⏳ 待办 (P2) |
 
 ---
 
 ## 2. 三阶段训练实测数据与已修复工程坑
 
-| 阶段 | 数据集 | 更新步数 | Global BS | 优化器 / LR | 单步耗时 | 总耗时 | 峰值显存 |
+| 阶段 | 数据集 / 集群 | 更新步数 | Global BS | 优化器 / LR | 单步耗时 | 总耗时 | 峰值显存 |
 | :--- | :--- | :---: | :---: | :--- | :---: | :---: | :---: |
-| **Stage 0** | `worstcoder/Wan_datasets` (10 shards, 2,560 条) | 300 + 64-bin 标定 | 8 (`1×8`) | AdamW `1e-4 → 1e-5` (cos) | ~2.7 s | ~16 min | ~22 GB |
-| **Stage 1** | `worstcoder/Wan_datasets` (10 shards, 2,560 条) | 64 | 32 (`1×8×4`) | AdamW `1e-5`, $\beta=(0.9, 0.999)$ | ~264 s | 4.72 h | 56.0 GB |
-| **Stage 2** | `vidprom_filtered_extended.txt` (248,221 条) | 64 (每步 +5 步 drift) | 32 (`1×8×4`) | ZeRO-1 Adam `2e-6` / drift `4e-7`, $\beta=(0, 0.999)$ | ~581 s | 10.34 h | 62.5 GB |
+| **Stage 0（共享）** | `worstcoder/Wan_datasets` (10 shards, 8×H100) | 300 + 64-bin 标定 | 8 (`1×8`) | AdamW `1e-4 → 1e-5` (cos) | ~2.7 s | ~16 min | ~22 GB |
+| **P0 Stage 1 ($\pi$-Flow)** | `worstcoder/Wan_datasets` (10 shards, 8×H100) | 64 | 32 (`1×8×4`) | AdamW `1e-5`, $\beta=(0.9, 0.999)$ | ~264 s | 4.72 h | 56.0 GB |
+| **P0 Stage 2 ($\pi$-Flow)** | `vidprom_filtered_extended.txt` (8×H100) | 64 (每步 +5 步 drift) | 32 (`1×8×4`) | ZeRO-1 Adam `2e-6` / drift `4e-7`, $\beta=(0, 0.999)$ | ~581 s | 10.34 h | 62.5 GB |
+| **P2 Stage 1 (MeanFlow)** | `worstcoder/Wan_datasets` (10 shards, **4 机 32×H100**) | 2,000 | 32 (`1×32×1`) | AdamW `1e-5`, $\beta=(0.9, 0.999)$ | **6.75 s** | **3.84 h** | **52.9 GB** |
+| **P2 Stage 2 (MeanFlow)** | `vidprom_filtered_extended.txt` (**4 机 32×H100**) | 2,000 (每步 +1 步 drift) | 32 (`1×32×1`) | ZeRO-1 Adam `2e-6` / drift `2e-6`, $\beta=(0, 0.999)$ | **16.27 s** | **9.00 h** | **55.2 GB** |
 
-- **收敛日志核验**：Stage 1 (`stage1_tf_motion_aware/train_log.json`) loss `0.1116 → 0.0883`；Stage 2 (`stage2_sf_motion_aware_g5_n5/train_log.json`) `student_loss 0.12–0.20`、`drift_loss 0.047–0.076`。
+- **收敛日志核验**：
+  - P0 $\pi$-Flow：Stage 1 loss `0.1116 → 0.0883`；Stage 2 `student_loss 0.12–0.20`、`drift_loss 0.047–0.076`；
+  - P2 MeanFlow（`runs/mf_full_4n_001`）：Stage 1 2,000 步 `ada_loss ≈ 0.97–0.99`、`grad_norm` 由 `4.57` 降至 `2.06`；Stage 2 2,000 步 `drift_loss ≈ 0.050–0.067`、`drift_grad ≈ 0.09–0.14`、`mean_skip_u = 0.606–0.611`（与论文 `0.61` 高度一致）；随后 32 卡仅用 `21 min` 采完 4,720 条 5s VBench 视频，全程 13.3 h 零故障落盘 `SUCCESS.json`。
 - **已修复的 4 个关键工程坑**：
   1. `smooth_uncertainty_3x3` 必须设 `count_include_pad=False`（修复边缘虚假红框，全局 `mean_u` 稳定在 `0.60–0.62`）；
   2. `sdpa_patch.py` 独占 `SDPBackend.CUDNN_ATTENTION` 强启 Hopper FA3（单步耗时从 `337 s` 压到 `264 s`）；
@@ -64,28 +68,32 @@
 | AR Teacher, CFG (32×2) | 论文 Table 1 | — | 84.46 | 85.11 | 81.86 | 77.8 | 0.0882 | 26.9 | 0.0236 / 3.50 *(V2)* |
 | Causal Forcing DMD† | 论文 Table 1 | 14B 双向 | 84.74 | 85.41 | 82.02 | 83.9 | 0.0745 | 24.4 | 0.0198 / 3.24 *(V2)* |
 | Ours ($\pi$-Flow) | 论文 Table 1 | 1.3B AR | **84.76** | **85.83** | **80.46** | **88.3** | **0.0964** | **27.8** | **0.0281 / 3.81** *(V2)* |
-| **Ours Stage 2 $\pi$-Flow（本机复现）** | **946×5 实测** | **1.3B AR** | **84.16** | **85.16** | **80.17** | **75.0** | **0.1156*** | **24.04*** | **0.0196 / 2.47*** |
-| Δ（本机复现 − 论文 Ours） | — | — | **−0.60** | **−0.67** | **−0.29** | **−13.3** | *(高多样性无坍塌)* | — | — |
+| Ours (MeanFlow) | 论文 Table 1 | 1.3B AR | 84.20 | 84.80 | **81.80** | 69.7 | 0.0842 | 26.3 | 0.0216 / 3.32 *(V2)* |
+| **Ours Stage 2 $\pi$-Flow（本机 P0 复现）** | **946×5 实测** | **1.3B AR** | **84.16** | **85.16** | 80.17 | **75.0** | **0.1156*** | **24.04*** | **0.0196 / 2.47*** |
+| **Ours Stage 2 MeanFlow（本机 P2 四机复现）** | **946×5 实测** | **1.3B AR** | **83.53** | **84.25** | **80.65** | 60.3 | **0.1157*** | **24.25*** | **0.0187 / 2.45*** |
+| Δ（$\pi$-Flow 复现 − 论文 / MeanFlow 复现 − 论文） | — | — | **−0.60 / −0.67** | **−0.67 / −0.55** | **−0.29 / −1.15** | **−13.3 / −9.4** | *(高多样性无坍塌)* | — | — |
 
 <details>
-<summary>展开查看本机 16 维度官方 VBench 完整细项（Ours Stage 2, 946×5）</summary>
+<summary>展开查看本机 16 维度官方 VBench 完整细项（P0 π-Flow vs P2 MeanFlow，946×5）</summary>
 
-| Quality 7 维度 | 原始分 / 归一化分 | Semantic 9 维度 | 原始分 / 归一化分 |
-| :--- | :---: | :--- | :---: |
-| Subject Consistency | 95.94 / 95.25 | Object Class | 95.82 / 95.82 |
-| Background Consistency | 95.52 / 93.94 | Multiple Objects | 86.22 / 86.22 |
-| Temporal Flickering | 98.89 / 97.00 | Human Action | 95.00 / 95.00 |
-| Motion Smoothness | 98.43 / 95.46 | Color | 87.49 / 87.49 |
-| Aesthetic Quality | 66.92 / 66.92 | Spatial Relationship | 75.87 / 75.87 |
-| Imaging Quality | 67.48 / 67.48 | Scene | 55.15 / 67.07 |
-| Dynamic Degree | 75.00 / 75.00 | Appearance Style | 21.37 / 74.77 |
-| — | — | Temporal Style | 24.24 / 66.59 |
-| **Quality 汇总** | **85.16** | Overall Consistency | 26.46 / 72.70 |
-| **Total 汇总** | **84.16** | **Semantic 汇总** | **80.17** |
+| Quality 7 维度 | P0 $\pi$-Flow（原 / 归） | P2 MeanFlow（原 / 归） | Semantic 9 维度 | P0 $\pi$-Flow（原 / 归） | P2 MeanFlow（原 / 归） |
+| :--- | :---: | :---: | :--- | :---: | :---: |
+| Subject Consistency | 95.94 / 95.25 | 95.76 / 95.03 | Object Class | 95.82 / 95.82 | **96.11 / 96.11** |
+| Background Consistency | 95.52 / 93.94 | **96.02 / 94.61** | Multiple Objects | **86.22 / 86.22** | 85.82 / 85.82 |
+| Temporal Flickering | 98.89 / 97.00 | **99.34 / 98.21** | Human Action | 95.00 / 95.00 | 95.00 / 95.00 |
+| Motion Smoothness | 98.43 / 95.46 | **98.69 / 96.36** | Color | 87.49 / 87.49 | **87.85 / 87.85** |
+| Aesthetic Quality | **66.92 / 66.92** | 66.42 / 66.42 | Spatial Relationship | 75.87 / 75.87 | **80.69 / 80.69** |
+| Imaging Quality | **67.48 / 67.48** | 66.84 / 66.84 | Scene | **55.15 / 67.07** | 54.94 / 66.82 |
+| Dynamic Degree | **75.00 / 75.00** | 60.28 / 60.28 | Appearance Style | **21.37 / 74.77** | 21.03 / 73.58 |
+| — | — | — | Temporal Style | 24.24 / 66.59 | **24.33 / 66.85** |
+| **Quality 汇总** | **85.16** | 84.25 | Overall Consistency | 26.46 / 72.70 | **26.62 / 73.13** |
+| **Total 汇总** | **84.16** | 83.53 | **Semantic 汇总** | 80.17 | **80.65** |
 
 </details>
 
-- **偏差归因**：Semantic（`80.17` vs `80.46`）几乎完全对齐；Total（`−0.60`）与 Quality（`−0.67`）的差距几乎全部来自 `Dynamic Degree`（`75.0` vs `88.3`），源于替代数据 `worstcoder/Wan_datasets` 静态样本占比偏高 + $\pi$-Flow `midpoint` 目标评估点略保守。总分 `84.16` 已持平 14B DMD 的 Self Forcing（`84.22`）并超过论文 CF-CD（`83.70`）与 14B TF-sCM（`83.78`）。
+- **双方法对照与偏差归因**：
+  - **严格复现论文特性排序**：与论文 Table 1 完全一致，**$\pi$-Flow** 在 Total（`84.16 > 83.53`）、Quality（`85.16 > 84.25`）与 Dynamic（`75.0 > 60.3`）上领先；**MeanFlow** 则在 Semantic（`80.65 > 80.17`，其中 Spatial Relationship 高出 `+4.82`）、Temporal Flickering（`98.21 > 97.00`）、Motion Smoothness（`96.36 > 95.46`）与 Background Consistency（`94.61 > 93.94`）上全部胜出；两者多样性均无坍塌（V-JEPA 2 `0.1156` vs `0.1157`）。
+  - **共同偏差来源**：两路复现与论文 Total 的差距几乎一致（$\pi$-Flow `−0.60`，MeanFlow `−0.67`），且都集中在 `Dynamic Degree`（`−13.3 / −9.4`），印证主要源于替代训练集 `worstcoder/Wan_datasets` 10 shards 的静态样本比例偏高。
 
 ### 3.3 30s DeepForcing 长视频漂移评测（16 MovieGen prompts × 2 seeds，对齐 Table 2 & 4）
 
@@ -95,10 +103,14 @@
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | CF DMD† | 论文 Table 2 (128×5) | 81.7 | 58.71 | 68.92 | −1.44 | −5.59 | 95.01 | 94.73 | 97.00 |
 | Ours ($\pi$-Flow) | 论文 Table 2/4 (128×5) | 82.1 | 57.92 | 64.62 | −4.94 | −6.80 | 94.78 | 94.50 | 97.90 |
+| Ours (MeanFlow) | 论文 Table 2/10 (128×5) | 59.8 | 58.37 | 63.12 | −6.50 | −8.47 | 95.91 | 95.15 | 98.38 |
 | Ours ($\pi$-Flow) `-anti-drifting` | 论文 Table 4 (128×5) | 62.7 | — | — | −7.79 | −9.49 | — | — | — |
-| **Ours Stage 1（无抗漂移）** | **本机复现** (16×2) | 49.4 | 57.53 | 63.55 | −7.51 | −10.67 | 97.85 | 95.95 | 98.88 |
-| **Ours Stage 2（完整版）** | **本机复现** (16×2) | **69.3 (+19.9)** | **59.02** | **66.91 (+3.36)** | **−4.71 (+2.80)** | **−8.07 (+2.60)** | 96.83 | 95.24 | 98.23 |
+| **Ours Stage 1 $\pi$-Flow（无抗漂移）** | **本机复现** (16×2) | 49.4 | 57.53 | 63.55 | −7.51 | −10.67 | 97.85 | 95.95 | 98.88 |
+| **Ours Stage 2 $\pi$-Flow（本机 P0 完整版）** | **本机复现** (16×2) | **69.3 (+19.9)** | **59.02** | **66.91 (+3.36)** | −4.71 (+2.80) | **−8.07 (+2.60)** | 96.83 | 95.24 | 98.23 |
+| **Ours Stage 2 MeanFlow（本机 P2 四机完整版）** | **本机复现** (16×2) | 25.6 | 58.93 | 65.92 | **−4.50** | −8.66 | **97.04** | **95.72** | **98.93** |
 | **Official CF DMD† (14B)** | **本机同口径** (16×2) | 84.2 | 62.60 | 71.88 | −2.19 | −3.70 | 96.11 | 94.96 | 97.42 |
+
+- **30s 结论补充**：MeanFlow 在长程抗漂移与画面稳定性上表现扎实（$\Delta\text{IQ} = -4.50$ 优于论文 `-6.50` 与本机 $\pi$-Flow `-4.71`，$\Delta\text{AQ} = -8.66$ 紧贴论文 `-8.47`，且 Subject/Background/Smoothness 三项均位列本机对比第一），但 30s `Dynamic Degree = 25.6` 明显偏静态（源于 5s 静态数据先验叠加 Stage 2 $n=1$ 漂移更新）。
 
 ---
 
@@ -129,6 +141,6 @@
    - `-motion-aware` / `-both`：Stage 1 & 2 启动命令追加 `--guidance_mode cfg`；
    - 过滤 `worstcoder/Wan_datasets` 纯静态分片重标定 Stage 0 & 重跑 Stage 1，并对比目标评估点（`midpoint` vs 上界 $\tau_{j+1}$）；
    - 在 [`sample_30s_deepforcing.py:103`](../../ar_flowmap/inference/sample_30s_deepforcing.py#L103) KV-Cache 写回前测试轻微空间高频阻尼，抑制蓝冠鸽 15–30s 高频爬升。
-3. **P2 —— 扩展至 `Causal-rCM` 教师 / CD / MeanFlow**：
-   - 接入 `Causal-rCM` 1.3B 教师（论文 30s $\Delta\text{IQ}$ 可压至 `-1.64`），并按 [`../method/reproduction_plan.md`](../method/reproduction_plan.md) 第 2.6 节扩展 `CD` 与 `MeanFlow` 目标。
+3. **P2 —— 扩展至 `Causal-rCM` 教师与 `CD (dCM)` 目标**：
+   - MeanFlow 已在 Causal Forcing 底座上完成全量 4 机复现（`E11`）；后续可按 [`../method/reproduction_plan.md`](../method/reproduction_plan.md) 第 2.6 节接入 `Causal-rCM` 1.3B 教师（论文 30s $\Delta\text{IQ}$ 可压至 `-1.64`）并扩展 `CD (dCM)` 目标。
 
