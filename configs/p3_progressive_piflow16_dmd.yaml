@@ -1,0 +1,80 @@
+# P3 Progressive Distillation: 16-step pi-Flow -> (16->8->4 Bridge) -> 4-step SF-DMD (Scheme A)
+# Preserves PiFlowStudent (K=128) deterministic 4-NFE rollout (zero re-noising) for high diversity,
+# paired with Bidirectional Wan2.1 Real/Fake Score DMD refinement + optional lightweight pi-Flow anchor.
+
+paths:
+  wan_base_dir: assets/wan_models/Wan2.1-T2V-1.3B
+  real_score_dir: assets/wan_models/Wan2.1-T2V-1.3B   # Swap to Wan2.1-T2V-14B later for 14B Track B!
+  fake_score_dir: assets/wan_models/Wan2.1-T2V-1.3B
+  teacher_ckpt: assets/checkpoints/causal_forcing/chunkwise/ar_diffusion.pt
+  baseline_dmd_ckpt: assets/checkpoints/causal_forcing/chunkwise/causal_forcing.pt
+  neg_embed_cache: assets/prompts/wan_neg_embed.pt
+  clean_shards_pattern: assets/datasets/wan_14b_shards/**/shard-*.tar
+  vidprom_prompts: assets/prompts/vidprom_filtered_extended.txt
+  vbench_prompts_dir: third_party/Self-Forcing/prompts
+  deepforcing_prompts_dir: third_party/DeepForcing/prompts
+  uncertainty_ckpt: outputs/p0_causal_forcing_piflow/stage0_uncertainty_b10/uncertainty_head.pt
+  output_root: outputs/p3_progressive_piflow16_dmd
+
+model:
+  num_frames: 21
+  chunk_frames: 3
+  num_chunks: 7
+  latent_channels: 16
+  latent_h: 60
+  latent_w: 104
+  timestep_shift: 6.0         # AR Teacher & pi-Flow grid shift
+  num_intervals: 128          # K = 128 fixed noise intervals (128 / 16 = 8; 128 / 4 = 32)
+  max_jump_intervals: 16      # Phase 1: 16-step pi-Flow (2x margin over 8-interval step)
+  num_source_states: 16       # 16 source nodes: {128, 120, 112, ..., 8}
+  source_sample_size: 8       # Sample 8 of 16 nodes per chunk to keep VRAM & speed equal to P0!
+  skip_block_idx: 10
+  infer_nfe: 4                # Final target NFE after Phase 2 SF-DMD
+
+guidance:
+  mode: motion_aware          # Used in Phase 1 / 1.5 pi-Flow & optional Phase 2 fm_anchor
+  w_scale: 5.0
+  gamma_stage1: 1.0           # Stage 1 TF disables anti-drifting (zero low-noise specks!)
+  fixed_skip_weight: 0.0
+
+stage1_tf:
+  updates: 96                 # Phase 1: 16-step short-jump pi-Flow (4-node ~1.1 h)
+  global_batch_size: 32
+  lr: 1.0e-5
+  beta1: 0.9
+  beta2: 0.999
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  target_eval_point: midpoint
+  state_micro_batch: 4
+  gradient_checkpointing: true
+  save_every: 32
+
+bridge_tf:
+  updates_j32: 24             # Phase 1.5a: warm-start jump 16 -> 32 (8-step ready)
+  updates_j64: 24             # Phase 1.5b: warm-start jump 32 -> 64 (4-step ready)
+  lr: 5.0e-6
+
+stage2_dmd:
+  updates: 600                # Phase 2: 4-step deterministic SF-DMD refinement
+  global_batch_size: 32       # 4 nodes x 8 GPUs x accum 1 = 32 (or 1 node x 8 GPUs x accum 4)
+  lr_student: 2.0e-6          # Matches Causal-Forcing DMD lr=2e-6, beta=(0, 0.999)
+  beta1: 0.0
+  beta2: 0.999
+  lr_critic: 4.0e-7           # Matches Causal-Forcing DMD lr_critic=4e-7, dfake_ratio=5
+  critic_beta1: 0.0
+  critic_beta2: 0.999
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  dfake_gen_update_ratio: 5   # 5 fake-score updates per 1 generator update
+  dmd_timestep_shift: 5.0     # Bidirectional Wan2.1 standard shift=5.0
+  real_cfg_scale: 4.0         # Equals Causal-Forcing real_guidance_scale=3.0 (1 + 3 = 4)
+  fake_cfg_scale: 1.0         # Equals Causal-Forcing fake_guidance_scale=0.0 (pure cond)
+  min_u: 0.02
+  max_u: 0.98
+  step_selection: per_chunk_random   # Random step k* in {0,1,2,3} per chunk (covers all 4 segments!)
+  lambda_fm: 0.05             # Lightweight pi-Flow trajectory anchor to preserve high diversity!
+  ema_decay: 0.99
+  ema_start_step: 100
+  gradient_checkpointing: true
+  save_every: 100

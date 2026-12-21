@@ -62,6 +62,9 @@ echo "[setup_env] Verifying Python packages & core ARVideoFlowMap imports ..."
 import sys, torch, torchvision, diffusers, transformers, accelerate, omegaconf, einops, av, imageio, easydict, matplotlib
 from ar_flowmap.models.meanflow_policy import MeanFlowStudent, TargetTimeEmbedding
 from ar_flowmap.losses.meanflow_loss import compute_meanflow_chunk_loss
+import ar_flowmap.trainers.stage1_piflow
+import ar_flowmap.trainers.stage2_piflow_dmd
+import ar_flowmap.models.bidir_wan_score
 import ar_flowmap.trainers.stage1_meanflow
 import ar_flowmap.trainers.stage2_meanflow
 import ar_flowmap.inference.sample_piflow

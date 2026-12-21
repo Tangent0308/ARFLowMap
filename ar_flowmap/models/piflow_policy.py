@@ -242,8 +242,9 @@ class PiFlowStudent(nn.Module):
         crossattn_cache: Optional[List[Dict]],
         current_start_frame: int,
         interval_idx: Optional[torch.Tensor] = None,
+        jump_range: Optional[Tuple[torch.Tensor, torch.Tensor]] = None,
     ):
-        """DDP-friendly forward: runs causal backbone and optionally projects interval velocity."""
+        """DDP-friendly forward: runs causal backbone and projects interval velocity or fused jump delta_x."""
         x_tok, e_head, grid_sizes = self.forward_pre_head_chunk(
             noisy_chunk=noisy_chunk,
             sigma=sigma,
@@ -252,6 +253,12 @@ class PiFlowStudent(nn.Module):
             crossattn_cache=crossattn_cache,
             current_start_frame=current_start_frame,
         )
+        if jump_range is not None:
+            start_t, end_t = jump_range
+            dx = self.policy_head.integrate_delta_x(
+                x_tok, e_head, grid_sizes, start_idx=start_t, end_idx=end_t, end_fraction=1.0
+            )
+            return dx, x_tok, e_head, grid_sizes
         if interval_idx is not None:
             v_pred = self.policy_head.predict_interval_velocity(x_tok, e_head, grid_sizes, interval_idx)
             return v_pred, x_tok, e_head, grid_sizes

@@ -65,18 +65,18 @@ for req in \
     exit 1
   fi
 done
-if [[ ",${ARFM_PHASES}," == *",stage1,"* ]]; then
+if [[ ",${ARFM_PHASES}," == *",stage1,"* || ",${ARFM_PHASES}," == *",p1_16step,"* || ",${ARFM_PHASES}," == *",bridge_j32,"* || ",${ARFM_PHASES}," == *",bridge_j64,"* ]]; then
   if ! compgen -G "$ARFM_WORKSPACE/assets/datasets/wan_14b_shards/*/shard-*.tar" >/dev/null; then
     echo "[bootstrap] ERROR: No Stage 1 tar shards found under $ARFM_WORKSPACE/assets/datasets/wan_14b_shards" >&2
     exit 1
   fi
 fi
-if [[ ",${ARFM_PHASES}," == *",stage2,"* ]]; then
+if [[ ",${ARFM_PHASES}," == *",stage2,"* || ",${ARFM_PHASES}," == *",dmd,"* ]]; then
   if [[ ! -f "$ARFM_WORKSPACE/assets/prompts/vidprom_filtered_extended.txt" ]]; then
-    echo "[bootstrap] ERROR: Missing VidProM prompts file for Stage 2" >&2
+    echo "[bootstrap] ERROR: Missing VidProM prompts file for Stage 2 / DMD" >&2
     exit 1
   fi
-  if [[ ",${ARFM_PHASES}," != *",stage1,"* && ( -z "$ARFM_STAGE1_CKPT" || ! -f "$ARFM_STAGE1_CKPT" ) ]]; then
+  if [[ ",${ARFM_PHASES}," == *",stage2,"* && ",${ARFM_PHASES}," != *",stage1,"* && ( -z "$ARFM_STAGE1_CKPT" || ! -f "$ARFM_STAGE1_CKPT" ) ]]; then
     echo "[bootstrap] ERROR: Running stage2 without stage1 requires valid ARFM_STAGE1_CKPT (got '$ARFM_STAGE1_CKPT')" >&2
     exit 1
   fi
@@ -165,5 +165,6 @@ fi
 echo "[bootstrap][node${NODE}] Resolved commit: $(cat "$BOOTSTRAP_DIR/node${NODE}.commit.txt")"
 
 # ---- 4. Hand off to post-checkout worker script ----
-bash "$LOCAL_REPO/scripts/arnold/run_arnold.sh"
+ARFM_RUNNER_SCRIPT="${ARFM_RUNNER_SCRIPT:-scripts/arnold/run_arnold.sh}"
+bash "$LOCAL_REPO/$ARFM_RUNNER_SCRIPT"
 echo "[bootstrap][node${NODE}][$(date -u +%Y-%m-%dT%H:%M:%SZ)] === COMPLETED RUN $ARFM_RUN_ID ==="
